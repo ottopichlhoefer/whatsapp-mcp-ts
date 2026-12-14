@@ -55,7 +55,8 @@ Deviations from upstream:
 7. Reconnects and log size (2026-12-14) — src/whatsapp.ts waits 2 s to 5 min
    between reconnects (src/reconnect.ts) and shares one set of Baileys caches
    across sockets; each socket used to leak five caches with running timers.
-   service/lib/log-limit.mjs moves wa-logs.txt to wa-logs.old.log at 50 MB.
+   service/lib/log-limit.mjs moves wa-logs.txt to wa-logs.old.log at 50 MB
+   and empties service/launchd.err.log at 50 MB.
 
 Outbound path (revised 2026-07-14): sends now go through this instance's
 outbox (reader enqueues → capture daemon delivers), which is why it needs no

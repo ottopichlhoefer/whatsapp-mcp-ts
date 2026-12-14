@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureOriginDir } from "./lib/outbox-migrate.mjs";
 import { makeSentMessageLookup } from "./lib/sent-lookup.mjs";
 import { toLidAddress } from "./lib/lid-address.mjs";
-import { rotateIfLarge } from "./lib/log-limit.mjs";
+import { emptyIfLarge, rotateIfLarge } from "./lib/log-limit.mjs";
 import { initializeDatabase } from "../src/database.ts";
 import {
   startWhatsAppConnection,
@@ -23,6 +23,7 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOG_PATH = path.join(HERE, "..", "wa-logs.txt");
 const OLD_LOG_PATH = path.join(HERE, "..", "wa-logs.old.log");
+const STDERR_LOG_PATH = path.join(HERE, "launchd.err.log");
 const LOG_MAX_BYTES = 50 * 1024 * 1024;
 const logDestination = pino.destination(LOG_PATH);
 const logger = pino(
@@ -36,10 +37,11 @@ const logger = pino(
 process.on("unhandledRejection", (err) => logger.error({ err }, "unhandledRejection (kept alive)"));
 process.on("uncaughtException", (err) => logger.error({ err }, "uncaughtException (kept alive)"));
 
-// At most two log files of about 50 MB each.
+// wa-logs: at most two files of about 50 MB each. launchd.err.log: one.
 setInterval(() => {
   try {
     rotateIfLarge(logDestination, LOG_PATH, OLD_LOG_PATH, LOG_MAX_BYTES);
+    if (emptyIfLarge(STDERR_LOG_PATH, LOG_MAX_BYTES)) logger.info("launchd.err.log emptied (size limit)");
   } catch (err) {
     logger.error({ err }, "log rotation failed");
   }
