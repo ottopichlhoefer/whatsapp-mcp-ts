@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureOriginDir } from "./lib/outbox-migrate.mjs";
 import { makeSentMessageLookup } from "./lib/sent-lookup.mjs";
 import { toLidAddress } from "./lib/lid-address.mjs";
+import { rotateIfLarge } from "./lib/log-limit.mjs";
 import { initializeDatabase } from "../src/database.ts";
 import {
   startWhatsAppConnection,
@@ -20,9 +21,13 @@ import {
 } from "../src/whatsapp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const LOG_PATH = path.join(HERE, "..", "wa-logs.txt");
+const OLD_LOG_PATH = path.join(HERE, "..", "wa-logs.old.log");
+const LOG_MAX_BYTES = 50 * 1024 * 1024;
+const logDestination = pino.destination(LOG_PATH);
 const logger = pino(
   { level: process.env.LOG_LEVEL || "info", timestamp: pino.stdTimeFunctions.isoTime },
-  pino.destination(path.join(HERE, "..", "wa-logs.txt"))
+  logDestination
 );
 
 // Upstream leaks unhandled rejections from Baileys internals (e.g. sendPassiveIq
@@ -30,6 +35,15 @@ const logger = pino(
 // whatsapp.ts's connection.update handler owns socket recovery.
 process.on("unhandledRejection", (err) => logger.error({ err }, "unhandledRejection (kept alive)"));
 process.on("uncaughtException", (err) => logger.error({ err }, "uncaughtException (kept alive)"));
+
+// At most two log files of about 50 MB each.
+setInterval(() => {
+  try {
+    rotateIfLarge(logDestination, LOG_PATH, OLD_LOG_PATH, LOG_MAX_BYTES);
+  } catch (err) {
+    logger.error({ err }, "log rotation failed");
+  }
+}, 60_000);
 
 initializeDatabase();
 await startWhatsAppConnection(logger);

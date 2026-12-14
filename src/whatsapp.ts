@@ -10,6 +10,7 @@ import {
   jidNormalizedUser,
 } from "@whiskeysockets/baileys";
 import P from "pino";
+import NodeCache from "@cacheable/node-cache";
 import path from "node:path";
 import open from "open";
 
@@ -20,6 +21,7 @@ import {
   storeContact,
   type Message as DbMessage,
 } from "./database.ts";
+import { makeReconnectDelay } from "./reconnect.ts";
 
 const AUTH_DIR = path.join(import.meta.dirname, "..", "auth_info");
 
@@ -42,6 +44,31 @@ type SentMessageLookup = (key: proto.IMessageKey) => proto.IMessage | undefined;
 let sentMessageLookup: SentMessageLookup | null = null;
 export function setSentMessageLookup(lookup: SentMessageLookup): void {
   sentMessageLookup = lookup;
+}
+
+// Local addition: one set of caches for all sockets. Baileys otherwise creates
+// five per socket, each with a timer that is never stopped, so every reconnect
+// leaked them (4 GB across both daemons by 2026-12-14). TTLs are Baileys' own.
+const makeCache = (stdTTL: number) =>
+  new NodeCache({ stdTTL, useClones: false });
+const signalKeyCache = makeCache(5 * 60);
+const socketCaches = {
+  userDevicesCache: makeCache(5 * 60),
+  msgRetryCounterCache: makeCache(60 * 60),
+  callOfferCache: makeCache(5 * 60),
+  placeholderResendCache: makeCache(60 * 60),
+};
+
+const reconnectDelay = makeReconnectDelay();
+function scheduleReconnect(logger: P.Logger): void {
+  const delayMs = reconnectDelay.next();
+  logger.info(`Reconnecting in ${delayMs / 1000} s...`);
+  setTimeout(() => {
+    startWhatsAppConnection(logger).catch((err) => {
+      logger.error({ err }, "Reconnect attempt failed");
+      scheduleReconnect(logger);
+    });
+  }, delayMs);
 }
 
 function parseMessageForDb(msg: WAMessage): DbMessage | null {
@@ -127,11 +154,12 @@ export async function startWhatsAppConnection(
     logger,
     auth: {
       creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
+      keys: makeCacheableSignalKeyStore(state.keys, logger, signalKeyCache),
     },
     generateHighQualityLinkPreview: true,
     shouldIgnoreJid: (jid) => isJidGroup(jid),
     getMessage: async (key) => sentMessageLookup?.(key),
+    ...socketCaches,
   });
 
   currentSock = sock;
@@ -150,6 +178,8 @@ export async function startWhatsAppConnection(
       }
 
       if (connection === "close") {
+        // No live socket until the next attempt; the outbox drain waits.
+        if (currentSock === sock) currentSock = null;
         const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
         logger.warn(
           `Connection closed. Reason: ${
@@ -158,8 +188,7 @@ export async function startWhatsAppConnection(
           lastDisconnect?.error
         );
         if (statusCode !== DisconnectReason.loggedOut) {
-          logger.info("Reconnecting...");
-          startWhatsAppConnection(logger);
+          scheduleReconnect(logger);
         } else {
           logger.error(
             "Connection closed: Logged Out. Please delete auth_info and restart."
@@ -167,6 +196,7 @@ export async function startWhatsAppConnection(
           process.exit(1);
         }
       } else if (connection === "open") {
+        reconnectDelay.opened();
         logger.info(`Connection opened. WA user: ${sock.user?.name}`);
         // console.log("Logged as", sock.user?.name);
       }
