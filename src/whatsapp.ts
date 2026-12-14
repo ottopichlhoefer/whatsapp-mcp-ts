@@ -22,6 +22,7 @@ import {
   type Message as DbMessage,
 } from "./database.ts";
 import { makeReconnectDelay } from "./reconnect.ts";
+import { mediaLabel } from "./media-label.ts";
 
 const AUTH_DIR = path.join(import.meta.dirname, "..", "auth_info");
 
@@ -83,16 +84,8 @@ function parseMessageForDb(msg: WAMessage): DbMessage | null {
     content = msg.message.conversation;
   } else if (msg.message.extendedTextMessage?.text) {
     content = msg.message.extendedTextMessage.text;
-  } else if (msg.message.imageMessage?.caption) {
-    content = `[Image] ${msg.message.imageMessage.caption}`;
-  } else if (msg.message.videoMessage?.caption) {
-    content = `[Video] ${msg.message.videoMessage.caption}`;
-  } else if (msg.message.documentMessage?.caption) {
-    content = `[Document] ${
-      msg.message.documentMessage.caption ||
-      msg.message.documentMessage.fileName ||
-      ""
-    }`;
+  } else if (mediaLabel(msg.message)) {
+    content = mediaLabel(msg.message);
   } else if (msg.message.audioMessage) {
     content = `[Audio]`;
   } else if (msg.message.stickerMessage) {

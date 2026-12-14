@@ -57,6 +57,9 @@ Deviations from upstream:
    across sockets; each socket used to leak five caches with running timers.
    service/lib/log-limit.mjs moves wa-logs.txt to wa-logs.old.log at 50 MB
    and empties service/launchd.err.log at 50 MB.
+8. Media without a caption (2026-12-14) — src/media-label.ts archives photos,
+   videos and documents as `[Image]`, `[Video]` and `[Document] <file name>`;
+   upstream dropped them. Text only, the files are not downloaded.
 
 Outbound path (revised 2026-07-14): sends now go through this instance's
 outbox (reader enqueues → capture daemon delivers), which is why it needs no
